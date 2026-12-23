@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PhysX</title>
+<style>
+:root{--bg:#0d0f12;--panel:#161a20;--line:#2b323c;--text:#e6e9ee;--dim:#8b95a3;--acc:#ffb000}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font:14px/1.4 system-ui,sans-serif;height:100vh;overflow:hidden}
+[hidden]{display:none!important}
+button,select{font:inherit;color:var(--text);background:#222832;border:1px solid var(--line);border-radius:6px;padding:7px 11px;cursor:pointer;transition:.15s}
+button:hover{border-color:var(--acc)}
+button.on{background:#4a3a10;border-color:var(--acc)}
+button.go{background:var(--acc);color:#111;font-weight:800;letter-spacing:1px;padding:10px 20px}
+input[type=range]{width:100%;accent-color:var(--acc)}
+#home{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;padding:24px;overflow:auto;
+ background:repeating-linear-gradient(135deg,#0d0f12 0 22px,#101318 22px 44px);z-index:5}
+#home h1{font-size:clamp(26px,5vw,48px);letter-spacing:5px;text-align:center}
+.cards{display:flex;gap:20px;flex-wrap:wrap;justify-content:center}
+.card{width:270px;height:260px;text-align:left;padding:24px;background:var(--panel);border-top:5px solid var(--acc);display:flex;flex-direction:column;justify-content:flex-end;gap:10px}
+.card:hover{transform:translateY(-8px);box-shadow:0 16px 40px #0009}
+.card i{font-size:60px;font-style:normal;margin-bottom:auto}
+.card b{font-size:20px;letter-spacing:2px}.card span{color:var(--dim)}
+#app{display:grid;height:100vh;grid-template:auto 1fr auto/220px 1fr}
+header{grid-column:1/3;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
+header .sp{flex:1}
+#side{overflow:auto;padding:10px;background:var(--panel);border-right:1px solid var(--line)}
+#side h3{font-size:11px;color:var(--dim);letter-spacing:2px;margin:8px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.grid button{padding:8px 2px;font-size:12px}.grid i{display:block;font-size:24px;font-style:normal}
+#view{position:relative;min-height:0;min-width:0;overflow:hidden}
+#view canvas{display:block;touch-action:none}
+#hud{position:absolute;top:10px;right:10px;background:#0d0f12cc;border:1px solid var(--line);border-radius:8px;padding:10px 14px;font-variant-numeric:tabular-nums;pointer-events:none;min-width:190px}
+#hud div{display:flex;justify-content:space-between;gap:14px}#hud span{color:var(--dim)}
+#msg{position:absolute;left:10px;bottom:10px;background:#0d0f12cc;padding:6px 12px;border-radius:6px;pointer-events:none;max-width:70%}
+footer{grid-column:1/3;background:var(--panel);border-top:1px solid var(--line);padding:10px 14px;display:flex;flex-direction:column;gap:8px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.big{display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:center}
+.big output{font-size:22px;font-weight:800;color:var(--acc);min-width:150px;text-align:right}
+.mini{display:flex;flex-direction:column;font-size:12px;color:var(--dim);width:150px}
+#load{position:fixed;inset:0;background:var(--bg);z-index:9;display:flex;align-items:center;justify-content:center;text-align:center;padding:30px}
+dialog{margin:auto;background:var(--panel);color:var(--text);border:1px solid var(--acc);border-radius:10px;padding:22px}
+@media(max-width:900px){#app{grid-template-columns:130px 1fr}.grid{grid-template-columns:1fr}.mini{width:120px}}
+</style>
+<script type="importmap">
+{"imports":{
+"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+"cannon-es":"https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js"}}
+</script>
+</head>
+<body>
+<div id="load">Loading 3D engine…</div>
+<script>
+setTimeout(()=>{ if(!window.booted) document.getElementById('load').textContent=
+ 'The 3D engine did not load. Check your internet connection (three.js and cannon-es come from cdn.jsdelivr.net), then reload in a current Chrome, Edge, Firefox or Safari.'; },12000);
+</script>
+
+<div id="home" hidden>
+ <h1>PhysX</h1>
+ <div class="cards">
+  <button class="card" data-mode="quake"><i>🏚️</i><b>EARTHQUAKE</b><span>Test how buildings and objects behave during earthquakes.</span></button>
+  <button class="card" data-mode="press"><i>🗜️</i><b>HYDRAULIC PRESS</b><span>Crush different objects using a powerful hydraulic press.</span></button>
+  <button class="card" data-mode="shatter"><i>💥</i><b>SHATTER</b><span>Launch a metal ball at objects and watch them break apart.</span></button>
+ </div>
+</div>
+
+<div id="app" hidden>
+ <header>
+  <button id="bHome" title="Back to mode selection">◀ Modes</button><b id="title"></b><span class="sp"></span>
+  <button id="bCam" title="Drag: rotate · Right-drag: pan · Wheel/pinch: zoom">Reset camera</button>
+  <select id="quality" title="Graphics quality"><option value="0">Low</option><option value="1" selected>Medium</option><option value="2">High</option></select>
+  <label title="Amount of dust and sparks">Particles <input id="parts" type="range" min="0" max="2" step="0.25" value="1" style="width:80px;vertical-align:middle"></label>
+  <button id="bSlow" title="Slow motion">Slow-mo</button>
+  <button id="bSound" class="on" title="Toggle sound">Sound</button>
+ </header>
+ <aside id="side"></aside>
+ <main id="view">
+  <div id="hud">
+   <div><span>Mode</span><b id="hMode"></b></div><div><span>Object</span><b id="hObj"></b></div>
+   <div><span id="hLabel">Intensity</span><b id="hVal"></b></div><div><span>Status</span><b id="hState"></b></div>
+   <div><span>Time</span><b id="hTime"></b></div>
+  </div>
+  <div id="msg"></div>
+ </main>
+ <footer>
+  <div class="big"><b id="sLabel"></b><input id="power" type="range"><output id="pOut"></output></div>
+  <div class="row" id="controls"></div>
+ </footer>
+</div>
+<dialog id="ask"><p id="askText"></p><br><form method="dialog" class="row"><button value="no">Cancel</button><button value="yes" class="go">Clear</button></form></dialog>
+
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+import * as CANNON from 'cannon-es';
+
+const $=id=>document.getElementById(id);
+const rnd=(a=1)=>(Math.random()-.5)*2*a;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z);
+const C=v=>new CANNON.Vec3(v.x,v.y,v.z);
+
+/* ================= AUDIO ================= */
+const sound={on:true,ctx:null,hum:null,
+ init(){ if(!this.ctx) this.ctx=new (window.AudioContext||window.webkitAudioContext)(); this.ctx.resume(); },
+ noise(dur,freq,vol){ if(!this.on||!this.ctx)return; const c=this.ctx,n=c.createBuffer(1,c.sampleRate*dur,c.sampleRate),d=n.getChannelData(0);
+  for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*(1-i/d.length)**3;
+  const s=c.createBufferSource(),f=c.createBiquadFilter(),g=c.createGain(); s.buffer=n; f.type='bandpass'; f.frequency.value=freq; f.Q.value=.7; g.gain.value=vol;
+  s.connect(f).connect(g).connect(c.destination); s.start(); },
+ drone(freq,vol){ if(!this.ctx)return; if(!this.hum){ const o=this.ctx.createOscillator(),g=this.ctx.createGain(); o.type='sawtooth'; g.gain.value=0; o.connect(g).connect(this.ctx.destination); o.start(); this.hum={o,g}; }
+  this.hum.o.frequency.value=freq; this.hum.g.gain.value=this.on?vol:0; }
+};
+
+/* ================= RENDERER ================= */
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+$('view').prepend(renderer.domElement);
+const camera=new THREE.PerspectiveCamera(50,1,.1,500);
+const orbit=new OrbitControls(camera,renderer.domElement); orbit.enableDamping=true; orbit.maxPolarAngle=Math.PI*.49; orbit.minDistance=3; orbit.maxDistance=90;
+const envMap=new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(),.04).texture;
+
+let scene, world, sun, mode=null, app=null;
+const state={sim:'idle',time:0,slow:false,particles:1,quality:1};
+
+function mat(color,o={}){ return new THREE.MeshStandardMaterial({color,roughness:.7,metalness:.05,...o}); }
+const glassMat=()=>mat(0x9fe8e0,{transparent:true,opacity:.42,roughness:.05,metalness:.3,side:THREE.DoubleSide});
+const steel=()=>mat(0xb9c0c8,{metalness:.9,roughness:.28});
+function mesh(geo,m,x=0,y=0,z=0){ const o=new THREE.Mesh(geo,m); o.position.set(x,y,z); o.castShadow=!m.transparent; o.receiveShadow=true; return o; }
+const box=(w,h,d,m,x,y,z,s=1)=>mesh(new THREE.BoxGeometry(w,h,d,s,s,s),m,x,y,z);
+const cyl=(rt,rb,h,m,x,y,z,hs=1)=>mesh(new THREE.CylinderGeometry(rt,rb,h,32,hs),m,x,y,z);
+
+/* ================= PARTICLES ================= */
+class Particles{
+ constructor(n=900){ this.n=n; this.i=0; this.p=Array.from({length:n},()=>({life:0,v:V(),g:0,s:0}));
+  this.geo=new THREE.BufferGeometry();
+  for(const [k,d] of [['position',3],['color',3],['alpha',1],['size',1]]) this.geo.setAttribute(k,new THREE.BufferAttribute(new Float32Array(n*d),d));
+  const m=new THREE.ShaderMaterial({transparent:true,depthWrite:false,vertexColors:true,
+   vertexShader:'attribute float alpha;attribute float size;varying vec3 c;varying float a;void main(){c=color;a=alpha;vec4 p=modelViewMatrix*vec4(position,1.);gl_PointSize=size*400./-p.z;gl_Position=projectionMatrix*p;}',
+   fragmentShader:'varying vec3 c;varying float a;void main(){float d=length(gl_PointCoord-.5);if(d>.5||a<=0.)discard;gl_FragColor=vec4(c,a*(1.-d*2.));}'});
+  this.points=new THREE.Points(this.geo,m); this.points.frustumCulled=false; scene.add(this.points); }
+ emit(pos,count,color,{spread=1,up=1,size=.4,life=1.2,gravity=1}={}){
+  const c=new THREE.Color(color);
+  for(let k=Math.round(count*state.particles);k>0;k--){ const i=this.i=(this.i+1)%this.n,p=this.p[i];
+   p.life=p.max=life*(.5+Math.random()); p.v.set(rnd(spread),Math.random()*up,rnd(spread)); p.g=gravity; p.s=size*(.5+Math.random());
+   this.geo.attributes.position.setXYZ(i,pos.x+rnd(.2),pos.y+rnd(.1),pos.z+rnd(.2)); this.geo.attributes.color.setXYZ(i,c.r,c.g,c.b); } }
+ update(dt){ const a=this.geo.attributes;
+  this.p.forEach((p,i)=>{ if(p.life<=0){a.alpha.setX(i,0);return;} p.life-=dt; p.v.y-=4*p.g*dt;
+   a.position.setXYZ(i,a.position.getX(i)+p.v.x*dt,Math.max(.05,a.position.getY(i)+p.v.y*dt),a.position.getZ(i)+p.v.z*dt);
+   a.alpha.setX(i,Math.max(0,p.life/p.max)); a.size.setX(i,p.s); });
+  for(const k in a) a[k].needsUpdate=true; }
+}
+let fx;
+
+/* ================= SCENE / PHYSICS SETUP ================= */
+function newScene(sky,groundColor){
+ if(scene) scene.traverse(o=>{o.geometry?.dispose(); [].concat(o.material||[]).forEach(m=>m.dispose());});
+ scene=new THREE.Scene(); scene.background=new THREE.Color(sky); scene.fog=new THREE.Fog(sky,50,160); scene.environment=envMap;
+ scene.add(new THREE.HemisphereLight(0xcfe0ff,0x30281c,.6));
+ sun=new THREE.DirectionalLight(0xfff0d8,2); sun.position.set(14,24,10); sun.castShadow=true;
+ Object.assign(sun.shadow.camera,{left:-25,right:25,top:25,bottom:-25,far:70}); sun.shadow.bias=-.0005; scene.add(sun);
+ world=new CANNON.World({gravity:new CANNON.Vec3(0,-9.82,0),allowSleep:false});
+ world.broadphase=new CANNON.SAPBroadphase(world); world.solver.iterations=12;
+ world.defaultContactMaterial.friction=.55; world.defaultContactMaterial.restitution=.08;
+ const ground=new CANNON.Body({mass:0,type:CANNON.Body.KINEMATIC,shape:new CANNON.Box(new CANNON.Vec3(80,1,80))});
+ ground.position.set(0,-1,0); world.addBody(ground);
+ const gGroup=new THREE.Group(); const g=box(160,2,160,mat(groundColor,{roughness:.95}),0,-1,0);
+ const grid=new THREE.GridHelper(160,80,0x000000,0x000000); grid.material.opacity=.18; grid.material.transparent=true; grid.position.y=.01;
+ gGroup.add(g,grid); scene.add(gGroup); fx=new Particles(); applyQuality();
+ return {ground,gGroup};
+}
+function applyQuality(){
+ const q=state.quality; renderer.setPixelRatio(Math.min(devicePixelRatio,[.75,1.25,2][q]));
+ if(sun){ const s=[512,1024,2048][q]; sun.shadow.mapSize.set(s,s); sun.shadow.map?.dispose(); sun.shadow.map=null; sun.castShadow=q>0; }
+ resize();
+}
+function resize(){ const v=$('view'),w=v.clientWidth||800,h=v.clientHeight||500; renderer.setSize(w,h); camera.aspect=w/h; camera.updateProjectionMatrix(); }
+addEventListener('resize',resize);
+let camHome;
+function setCamera(p,t){ camHome=[p,t]; camera.position.set(...p); orbit.target.set(...t); orbit.update(); }
+
+/* ================= PICKING ================= */
+const ray=new THREE.Raycaster();
+function castRay(e){ const r=renderer.domElement.getBoundingClientRect();
+ ray.setFromCamera(new THREE.Vector2((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1),camera); return ray; }
+const groundPoint=e=>{ const p=V(); return castRay(e).ray.intersectPlane(new THREE.Plane(V(0,1,0),0),p)?p:null; };
+
+/* ================= CRUSH / SHATTER ITEMS =================
+   t = force needed in the press (tonnes, max 200). j = impact energy needed to break (joules). */
+const ITEMS={
+ phone:{name:'Smartphone',icon:'📱',size:[1,.16,2],kind:'device',t:12,j:500,color:0x20242c,n:[4,1,7]},
+ tablet:{name:'Tablet',icon:'📲',size:[1.9,.14,2.5],kind:'device',t:10,j:400,color:0x3a404c,n:[6,1,8]},
+ laptop:{name:'Laptop',icon:'💻',size:[2.4,.3,1.7],kind:'device',t:18,j:900,color:0x8a9099,n:[7,1,5]},
+ ball:{name:'Metal ball',icon:'⚪',size:[1.2,1.2,1.2],kind:'metal',t:160,j:1e9,color:0xb9c0c8,maxc:.45},
+ wood:{name:'Wood block',icon:'🪵',size:[1.6,1,1],kind:'wood',t:70,j:1500,color:0xa9713a,n:[2,4,3]},
+ crate:{name:'Wooden box',icon:'📦',size:[1.6,1.6,1.6],kind:'wood',t:45,j:1100,color:0xb8854a,n:[3,5,3]},
+ bottle:{name:'Glass bottle',icon:'🍾',size:[.8,2,.8],kind:'glass',t:22,j:150,color:0x6fd8a8,cyl:true,n:[10,7]},
+ panel:{name:'Glass panel',icon:'🪟',size:[2.4,2.2,.1],kind:'glass',t:8,j:120,color:0x9fe8e0,n:[9,9,1]},
+ vase:{name:'Ceramic vase',icon:'🏺',size:[1.2,1.6,1.2],kind:'ceramic',t:30,j:300,color:0xd9d0c0,cyl:true,n:[9,6]},
+ plastic:{name:'Plastic tub',icon:'🧴',size:[1.2,1.3,1.2],kind:'plastic',t:3,j:2500,color:0xe04858,maxc:.85,cyl:true,n:[8,4]},
+ concrete:{name:'Concrete block',icon:'🧱',size:[1.6,1.2,1.2],kind:'concrete',t:140,j:3800,color:0x8d8b86,n:[3,3,3]},
+ can:{name:'Metal can',icon:'🥫',size:[1,1.5,1],kind:'metal',t:1,j:1e9,color:0xc9d0d6,cyl:true,maxc:.88},
+ drum:{name:'Metal container',icon:'🛢️',size:[1.5,2,1.5],kind:'metal',t:35,j:1e9,color:0x3a6ea5,cyl:true,maxc:.75},
+ toy:{name:'Toy car',icon:'🚗',size:[2,.9,1.1],kind:'plastic',t:6,j:800,color:0xd8362f,maxc:.8,n:[5,3,3]},
+ duck:{name:'Rubber duck',icon:'🦆',size:[1.2,1.2,1],kind:'rubber',t:4,j:1e9,color:0xffd21f,maxc:.8}
+};
+function itemMaterial(it){
+ if(it.kind==='glass') { const m=glassMat(); m.color.set(it.color); return m; }
+ if(it.kind==='metal') return mat(it.color,{metalness:.9,roughness:.3});
+ return mat(it.color,{roughness:it.kind==='ceramic'?.25:it.kind==='plastic'?.35:.8});
+}
+function buildItem(key){
+ const it=ITEMS[key],[w,h,d]=it.size,g=new THREE.Group(),m=itemMaterial(it);
+ if(key==='ball') g.add(mesh(new THREE.SphereGeometry(w/2,48,32),m));
+ else if(key==='bottle'){ const p=[[0,-1],[.38,-1],[.4,-.9],[.4,.3],[.34,.5],[.14,.7],[.14,.95],[.17,1],[0,1]].map(a=>new THREE.Vector2(...a)); g.add(mesh(new THREE.LatheGeometry(p,32),m)); }
+ else if(key==='vase'){ const p=[[0,-.8],[.36,-.8],[.58,-.3],[.6,.1],[.3,.5],[.28,.65],[.42,.8]].map(a=>new THREE.Vector2(...a)); m.side=THREE.DoubleSide; g.add(mesh(new THREE.LatheGeometry(p,32),m)); }
+ else if(key==='duck'){ const b=(r,x,y,c)=>{const s=mesh(new THREE.SphereGeometry(r,24,18),c,x,y,0);g.add(s);}; b(.42,0,-.18,m); b(.28,.25,.32,m); b(.11,.53,.28,mat(0xff7a00)); }
+ else if(key==='toy'){ g.add(box(2,.35,1.1,m,0,-.07,0,8),box(1,.38,.9,m,-.1,.26,0,8));
+  for(const x of [-.65,.65]) for(const z of [-.5,.5]){ const geo=new THREE.CylinderGeometry(.22,.22,.18,20); geo.rotateX(Math.PI/2); g.add(mesh(geo,mat(0x15171a),x,-.23,z)); } }
+ else if(it.kind==='device'){ const scr=mat(0x08111f,{metalness:.6,roughness:.08,emissive:0x0a2a55});
+  if(key==='laptop') g.add(box(w,.14,d,m,0,-.08,0,12),box(w*.98,.08,d*.98,m,0,.03,0,12),box(w*.9,.02,d*.86,scr,0,.08,0,12));
+  else g.add(box(w,h*.85,d,m,0,0,0,12),box(w*.9,h*.15,d*.92,scr,0,h*.5,0,12)); }
+ else if(it.cyl) g.add(cyl(w/2,w/2,h,m,0,0,0,16));
+ else g.add(box(w,h,d,m,0,0,0,10));
+ if(it.kind==='wood') for(let i=-2;i<=2;i++) g.add(box(w*1.002,.025,d*1.002,mat(0x70461f),0,i*h/6,0,4));
+ return g;
+}
+
+/* ---- fracture: jittered lattice of hexahedra, so the pieces tile the original shape ---- */
+const FACES=[[1,3,7,5],[0,4,6,2],[2,6,7,3],[0,1,5,4],[4,5,7,6],[0,2,3,1]];
+function fracture(key){
+ const it=ITEMS[key],[w,h,d]=it.size,m=itemMaterial(it); m.flatShading=true;
+ let nx,ny,nz,map;
+ if(it.cyl){ [nx,ny]=it.n; nz=1; map=(u,v,s)=>{ const r=w/2*(s?1:.82),a=-u*Math.PI*2; return V(r*Math.cos(a),(v-.5)*h,r*Math.sin(a)); }; }
+ else { [nx,ny,nz]=it.n||[3,3,3]; map=(u,v,s)=>V((u-.5)*w,(v-.5)*h,(s-.5)*d); }
+ const j=(i,n,amp)=>(i===0||i===n)?i/n:(i+rnd(amp))/n, P=[];
+ for(let x=0;x<=nx;x++){ P[x]=[]; for(let y=0;y<=ny;y++){ P[x][y]=[];
+   for(let z=0;z<=nz;z++) P[x][y][z]=map(j(x,nx,it.kind==='wood'?.15:.38),j(y,ny,.35),j(z,nz,.25)); }
+   if(it.cyl && x===nx) P[nx]=P[0]; }
+ const out=[];
+ for(let x=0;x<nx;x++) for(let y=0;y<ny;y++) for(let z=0;z<nz;z++){
+  const c=[]; for(let k=0;k<8;k++) c[k]=P[x+(k&1)][y+((k>>1)&1)][z+((k>>2)&1)];
+  const mid=c.reduce((a,p)=>a.add(p),V()).divideScalar(8), pos=[];
+  for(const [a,b,cc,dd] of FACES) for(const i of [a,b,cc,a,cc,dd]) pos.push(c[i].x-mid.x,c[i].y-mid.y,c[i].z-mid.z);
+  const geo=new THREE.BufferGeometry(); geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3)); geo.computeVertexNormals();
+  geo.computeBoundingBox(); const e=geo.boundingBox.getSize(V()).multiplyScalar(.42);
+  const piece=mesh(geo,m); piece.position.copy(mid);
+  piece.userData.half=V(Math.max(e.x,.03),Math.max(e.y,.03),Math.max(e.z,.03)); out.push(piece);
+ }
+ return out;
+}
+function spawnPieces(key,origin,quat){
+ return fracture(key).map(p=>{
+  p.position.applyQuaternion(quat).add(origin); p.quaternion.copy(quat); scene.add(p);
+  const b=new CANNON.Body({mass:.25,shape:new CANNON.Box(C(p.userData.half)),position:C(p.position),linearDamping:.05,angularDamping:.15});
+  b.quaternion.set(quat.x,quat.y,quat.z,quat.w); world.addBody(b); return {mesh:p,body:b};
+ });
+}
+const sync=o=>{ o.mesh.position.copy(o.body.position); o.mesh.quaternion.copy(o.body.quaternion); };
+function breakSound(kind){ const f={glass:5000,ceramic:3200,wood:700,concrete:250,device:2000,plastic:900}[kind]||500; sound.noise(.7,f,.9); }
+
+/* crumple deformation: c = compression 0..1 */
+function crush(group,h,c,kind){
+ group.traverse(o=>{ if(!o.isMesh)return; const a=o.geometry.attributes.position;
+  const base=o.userData.base ||= a.array.slice(); const off=o.position;
+  o.userData.y0 ??= off.y;
+  for(let i=0;i<a.count;i++){
+   const x=base[i*3]+off.x, y=base[i*3+1]+o.userData.y0, z=base[i*3+2]+off.z, f=clamp(y/h+.5,0,1);
+   const wr=(kind==='metal'?.16:kind==='rubber'?0:.07)*c*Math.sin(f*22+Math.atan2(z,x)*5);
+   const s=1+(kind==='rubber'?.7:.35)*c*(.4+Math.sin(Math.PI*f))+wr;
+   a.setXYZ(i,x*s-off.x,-h/2+(y+h/2)*(1-c)-off.y,z*s-off.z);
+  }
+  a.needsUpdate=true; o.geometry.computeVertexNormals(); });
+}
+
+/* ================= MODE 1: EARTHQUAKE ================= */
+function structure(type,cfg){
+ const P=[]; const b=(x,y,z,w,h,d,c,o)=>P.push({p:[x,y,z],s:[w,h,d],c,...o});
+ if(type==='house'){ for(let l=0;l<2;l++) for(const [x,z,w,d] of [[0,1.35,3,.3],[0,-1.35,3,.3],[-1.35,0,.3,2.4],[1.35,0,.3,2.4]]) b(x,.5+l,z,w,1,d,0xd8b48a);
+  for(let i=0;i<3;i++) b(0,2.2+i*.4,0,3.4-i*.9,.4,3.4-i*.3,0xa8402f); b(0,.7,1.52,.6,1.3,.06,0x4a2d18); }
+ if(type==='building'){ for(let f=0;f<5;f++){ for(const x of [-1.2,1.2]) for(const z of [-.9,.9]) b(x,f*1.3+.55,z,.35,1.1,.35,0x9aa4ae); b(0,f*1.3+1.2,0,3,.2,2.4,0x6c7885);
+   b(0,f*1.3+.55,.9,1.6,.9,.08,0x4aa8d8); } }
+ if(type==='tower') for(let i=0;i<10;i++) b(0,i+.5,0,1.5-i*.06,1,1.5-i*.06,i%2?0xc8ccd2:0xc0503a);
+ if(type==='wall') for(let y=0;y<5;y++) for(let x=0;x<5;x++) b((x-2)*.9+(y%2)*.2,y*.45+.22,0,.88,.44,.5,(x+y)%2?0xb05a3c:0x9c4a30);
+ if(type==='bridge'){ for(const x of [-3.5,0,3.5]) for(let y=0;y<3;y++) b(x,y*.7+.35,0,.8,.7,1.6,0x8d8b86);
+  for(const x of [-2.6,0,2.6]) b(x,2.3,0,2.55,.4,2,0x555c66); for(let x=-3.5;x<=3.5;x+=1.4) for(const z of [-.9,.9]) b(x,2.75,z,.15,.5,.15,0xffb000); }
+ if(type==='car'){ b(0,.55,0,2.4,.5,1.2,0x2f7fd8); b(-.15,1.05,0,1.3,.5,1.1,0x7fc4ff);
+  for(const x of [-.8,.8]) for(const z of [-.62,.62]) b(x,.3,z,.55,.55,.22,0x14161a); }
+ if(type==='tree'){ for(let i=0;i<3;i++) b(0,i*.8+.4,0,.45,.8,.45,0x6b4424); b(0,2.9,0,2,1,2,0x3f8a43); b(0,3.8,0,1.3,.8,1.3,0x4da052); }
+ if(type==='furniture'){ for(const x of [-.8,.8]) for(const z of [-.4,.4]) b(x,.45,z,.14,.9,.14,0x70461f); b(0,.98,0,1.9,.16,1.1,0xa9713a); b(0,1.5,0,.8,.85,.15,0x222831); }
+ if(type==='block') b(0,.6,0,1.2,1.2,1.2,0x8d8b86);
+ if(type==='custom'){ const {w,h,c}=cfg; for(let y=0;y<h;y++) for(let x=0;x<w;x++) b((x-(w-1)/2)*.9,y*.6+.3,0,.88,.58,.9,c); }
+ return P;
+}
+const QTYPES={house:['House','🏠',6,30],building:['Building','🏢',6.5,60],tower:['Tower','🗼',5,30],wall:['Wall','🧱',4.5,20],bridge:['Bridge','🌉',6.5,50],
+ car:['Car','🚙',99,12],tree:['Tree','🌳',8.5,9],furniture:['Furniture','🪑',8,3],block:['Concrete','⬜',99,18],custom:['Custom','🧩',4,20]};
+
+function quakeMode(){
+ const {ground,gGroup}=newScene(0x8fb4d6,0x5c6b45);
+ for(let i=0;i<40;i++){ const a=i/40*Math.PI*2,r=55+Math.random()*20,h=4+Math.random()*14; gGroup.add(box(4,h,4,mat(0x55657a),Math.cos(a)*r,h/2,Math.sin(a)*r)); }
+ setCamera([16,11,19],[0,2,0]);
+ let objs=[], selected=null, placing=null, drag=null, ghost=null, undo=[], redo=[], saved=null, env=0;
+ const custom={w:4,h:8,c:0xc9a227};
+ const outline=new THREE.BoxHelper(new THREE.Object3D(),0xffb000); outline.visible=false; scene.add(outline);
+
+ function make(spec,addBody=true){
+  const parts=structure(spec.type,spec.cfg), k=spec.scale;
+  const min=V(1e9,1e9,1e9),max=V(-1e9,-1e9,-1e9);
+  for(const q of parts){ const p=V(...q.p),h=V(...q.s).multiplyScalar(.5); min.min(p.clone().sub(h)); max.max(p.clone().add(h)); }
+  const center=min.clone().add(max).multiplyScalar(.5), half=max.clone().sub(min).multiplyScalar(.5*k);
+  const group=new THREE.Group(), inner=new THREE.Group(); group.add(inner);
+  const body=new CANNON.Body({mass:QTYPES[spec.type][3]*k**3});
+  const meshes=parts.map(q=>{ const local=V(...q.p).sub(center).multiplyScalar(k), s=V(...q.s).multiplyScalar(k);
+   const m=box(s.x,s.y,s.z,mat(q.c),local.x,local.y,local.z); inner.add(m);
+   body.addShape(new CANNON.Box(C(s.clone().multiplyScalar(.5))),C(local)); return m; });
+  const o={spec,group,inner,meshes,body,half,damage:0,broken:false,variance:.75+Math.random()*.5};
+  group.position.set(spec.x,spec.y,spec.z); group.rotation.y=spec.r;
+  body.position.set(spec.x,spec.y,spec.z); body.quaternion.setFromEuler(0,spec.r,0);
+  body.addEventListener('collide',e=>{ const v=Math.abs(e.contact.getImpactVelocityAlongNormal()); if(v>3.5&&state.sim==='running') o.damage+=(v-3.5)*(QTYPES[spec.type][2]<90?.8:0); });
+  scene.add(group); if(addBody) world.addBody(body); return o;
+ }
+ function remove(o){ scene.remove(o.group); world.removeBody(o.body); (o.pieces||[]).forEach(p=>{scene.remove(p.mesh);world.removeBody(p.body);}); }
+ const snapshot=()=>objs.map(o=>({...o.spec}));
+ function restore(list){ objs.forEach(remove); select(null); objs=list.map(s=>make({...s})); }
+ function record(){ undo.push(snapshot()); if(undo.length>40)undo.shift(); redo=[]; }
+ function select(o){ selected=o; outline.visible=!!o; if(o) outline.setFromObject(o.group); $('hObj').textContent=o?QTYPES[o.spec.type][0]:'None'; }
+ const footprint=(o,s=o.spec)=>{ const c=Math.abs(Math.cos(s.r)),n=Math.abs(Math.sin(s.r)); return [o.half.x*c+o.half.z*n,o.half.x*n+o.half.z*c]; };
+ /* rest height = top of the highest object under this footprint */
+ function support(o,pool){ const [ax,az]=footprint(o); let top=0;
+  for(const b of pool){ if(b===o||b.broken)continue; const [bx,bz]=footprint(b);
+   if(Math.abs(o.spec.x-b.spec.x)<(ax+bx)*.85 && Math.abs(o.spec.z-b.spec.z)<(az+bz)*.85) top=Math.max(top,b.spec.y+b.half.y); }
+  return top+o.half.y; }
+ function move(o){ const s=o.spec; o.group.position.set(s.x,s.y,s.z); o.group.rotation.y=s.r; o.body.position.set(s.x,s.y,s.z); o.body.quaternion.setFromEuler(0,s.r,0); o.body.aabbNeedsUpdate=true; if(o===selected) select(o); }
+ function settle(){ const done=[]; [...objs].sort((a,b)=>a.spec.y-b.spec.y).forEach(o=>{ o.spec.y=support(o,done); done.push(o); move(o); }); }
+ const editable=()=>{ if(state.sim==='idle') return true; say('Press Reset World to edit again.'); return false; };
+ function place(type,p){ if(!editable())return; record();
+  const o=make({type,x:p.x,y:0,z:p.z,r:0,scale:1,cfg:type==='custom'?{...custom}:undefined});
+  o.spec.y=support(o,objs); objs.push(o); move(o); select(o); }
+ function edit(fn){ if(!selected) return say('Select an object first.'); if(!editable())return; record(); fn(selected); }
+ const rotate=()=>edit(o=>{o.spec.r+=Math.PI/8; move(o);});
+ const rescale=f=>edit(o=>{ const s={...o.spec,scale:clamp(o.spec.scale*f,.4,2.5)}; const i=objs.indexOf(o); remove(o); objs[i]=make(s); s.y=support(objs[i],objs); move(objs[i]); select(objs[i]); });
+ const del=()=>edit(o=>{ remove(o); objs=objs.filter(a=>a!==o); select(null); settle(); });
+ const history=(from,to)=>{ if(!editable()||!from.length)return; to.push(snapshot()); restore(from.pop()); };
+
+ function collapse(o){
+  o.broken=true; const gq=o.group.quaternion.clone().copy(o.body.quaternion), origin=V().copy(o.body.position);
+  o.pieces=o.meshes.map(m=>{ const s=m.geometry.parameters, p=m.position.clone().applyQuaternion(gq).add(origin);
+   m.position.copy(p); m.quaternion.copy(gq); scene.add(m);
+   const b=new CANNON.Body({mass:Math.max(.2,o.body.mass*s.width*s.height*s.depth/20),shape:new CANNON.Box(new CANNON.Vec3(s.width*.48,s.height*.48,s.depth*.48)),position:C(p)});
+   b.quaternion.copy(o.body.quaternion); b.velocity.set(o.body.velocity.x+rnd(.5),o.body.velocity.y,o.body.velocity.z+rnd(.5)); world.addBody(b); return {mesh:m,body:b}; });
+  world.removeBody(o.body); scene.remove(o.group); if(o===selected) select(null);
+  fx.emit(origin.setY(.5),90,0xb9a58a,{spread:3,up:2.5,size:.9,life:2.5,gravity:.15}); sound.noise(1.2,220,.8);
+ }
+
+ const el=renderer.domElement;
+ const down=e=>{ if(e.button!==0)return;
+  if(placing){ const p=groundPoint(e); if(p) place(placing,p); return; }
+  if(state.sim!=='idle')return;
+  const hit=castRay(e).intersectObjects(objs.map(o=>o.group),true)[0];
+  if(!hit) return select(null);
+  const o=objs.find(a=>a.meshes.includes(hit.object)); select(o);
+  const p=groundPoint(e); if(p){ drag={o,dx:o.spec.x-p.x,dz:o.spec.z-p.z,before:snapshot(),moved:false}; orbit.enabled=false; } };
+ const moveEv=e=>{ const p=groundPoint(e); if(!p)return;
+  if(drag){ drag.moved=true; drag.o.spec.x=p.x+drag.dx; drag.o.spec.z=p.z+drag.dz; drag.o.spec.y=support(drag.o,objs); move(drag.o); }
+  if(ghost) ghost.position.set(p.x,.1,p.z); };
+ const up=()=>{ if(drag?.moved){ undo.push(drag.before); redo=[]; } drag=null; orbit.enabled=true; };
+ const dragover=e=>e.preventDefault();
+ const drop=e=>{ e.preventDefault(); const p=groundPoint(e),t=e.dataTransfer.getData('text'); if(p&&QTYPES[t]) place(t,p); };
+ const setPlacing=t=>{ placing=placing===t?null:t; if(ghost){scene.remove(ghost);ghost=null;}
+  if(placing){ ghost=mesh(new THREE.RingGeometry(1,1.3,32).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0xffb000})); scene.add(ghost); }
+  [...$('side').querySelectorAll('[data-k]')].forEach(b=>b.classList.toggle('on',b.dataset.k===placing)); };
+ const key=e=>{ if(e.target.tagName==='INPUT')return; const k=e.key.toLowerCase();
+  if((e.ctrlKey||e.metaKey)&&k==='z'){e.preventDefault(); history(undo,redo);} else if((e.ctrlKey||e.metaKey)&&k==='y'){e.preventDefault(); history(redo,undo);}
+  else if(k==='r') rotate(); else if(k==='delete'||k==='backspace') del(); else if(k==='escape') setPlacing(null); };
+ el.addEventListener('pointerdown',down,true); el.addEventListener('pointermove',moveEv); addEventListener('pointerup',up);
+ el.addEventListener('dragover',dragover); el.addEventListener('drop',drop); addEventListener('keydown',key);
+
+ palette('PLACE OBJECTS',Object.entries(QTYPES).map(([k,v])=>[k,v[1],v[0]]),setPlacing,true);
+ $('side').insertAdjacentHTML('beforeend','<h3>CUSTOM STRUCTURE</h3><label class="mini">Width<input id="cw" type="range" min="1" max="7" value="4"></label><label class="mini">Height<input id="ch" type="range" min="1" max="12" value="8"></label><label class="mini">Colour<input id="cc" type="color" value="#c9a227"></label>');
+ $('cw').oninput=e=>custom.w=+e.target.value; $('ch').oninput=e=>custom.h=+e.target.value; $('cc').oninput=e=>custom.c=parseInt(e.target.value.slice(1),16);
+
+ /* starter town */
+ [['house',-6,1],['building',0,-3],['tower',6,0],['wall',0,5],['car',6,5],['tree',-7,6]].forEach(([type,x,z])=>{ const o=make({type,x,y:0,z,r:0,scale:1}); o.spec.y=o.half.y; move(o); objs.push(o); });
+
+ function reset(){ if(saved){ restore(saved); saved=null; } state.sim='idle'; state.time=0; env=0; ground.position.set(0,-1,0); ground.velocity.setZero(); gGroup.position.set(0,0,0); sound.drone(30,0); }
+ return {
+  title:'Earthquake Simulator', hint:'Pick an object, then click the ground (or drag it in). Drag placed objects to move or stack them.',
+  slider:{label:'EARTHQUAKE INTENSITY',min:0,max:10,step:.5,value:6,fmt:v=>`${v} · ${v<3?'Weak':v<5?'Moderate':v<7?'Strong':v<9?'Severe':'Extreme'}`},
+  buttons:[['▶ START SIMULATION',()=>{ if(state.sim!=='idle')return; settle(); saved=snapshot(); setPlacing(null); select(null); state.sim='running'; },'go'],
+   ['Pause Simulation',pause],['Resume Simulation',resume],['Reset World',reset],
+   ['Clear All Objects',async()=>{ if(!await confirmBox('Remove every object from the world?'))return; reset(); record(); restore([]); }],
+   ['⟳ Rotate',rotate,'','R'],['＋ Bigger',()=>rescale(1.2)],['－ Smaller',()=>rescale(1/1.2)],['Delete',del,'','Delete key'],
+   ['Undo',()=>history(undo,redo),'','Ctrl+Z'],['Redo',()=>history(redo,undo),'','Ctrl+Y']],
+  step(dt,I){
+   env=Math.min(1,env+dt/2); const t=state.time, A=.035*Math.pow(1.82,I)*(I>0)*env;   /* peak ground acceleration, m/s² */
+   const wave=(f,g)=>A*(.7*Math.cos(2*Math.PI*f*t)/(2*Math.PI*f)+.3*Math.cos(2*Math.PI*g*t+1.7)/(2*Math.PI*g));
+   ground.velocity.set(wave(1.3,2.9)-ground.position.x*1.5, I>6?wave(3.1,4.7)*.25-(ground.position.y+1)*4:-(ground.position.y+1)*4, wave(1.7,2.3)*.8-ground.position.z*1.5);
+   world.step(1/120,dt,8);
+   gGroup.position.set(ground.position.x,ground.position.y+1,ground.position.z);
+   for(const o of objs){ if(o.broken){ o.pieces.forEach(sync); continue; }
+    sync({mesh:o.group,body:o.body}); const resist=QTYPES[o.spec.type][2];
+    const lean=I*env*.0022*(resist<90); o.inner.rotation.z=Math.sin(t*7+o.variance*9)*lean; o.inner.position.x=-o.half.y*o.inner.rotation.z;
+    o.damage+=Math.max(0,I*env-resist*o.variance+.3)*dt;
+    if(o.damage>3 && resist<90) collapse(o); }
+   if(I>3 && Math.random()<dt*I*3) fx.emit(V(rnd(10),.1,rnd(10)),3,0xa89878,{up:.8,size:.7,gravity:.1});
+   sound.drone(28+I*3,I*env*.012);
+   this.shake=I*I*env*.0012;
+  },
+  dispose(){ el.removeEventListener('pointerdown',down,true); el.removeEventListener('pointermove',moveEv); removeEventListener('pointerup',up);
+   el.removeEventListener('dragover',dragover); el.removeEventListener('drop',drop); removeEventListener('keydown',key); orbit.enabled=true; }
+ };
+}
+
+/* ================= MODE 2: HYDRAULIC PRESS ================= */
+function pressMode(){
+ newScene(0x14171c,0x2a2d33); setCamera([6,5,9],[0,2.2,0]);
+ const TOP=5.2, FLOOR=1.2;
+ scene.add(box(5,1,4,mat(0x3a3f47,{metalness:.7}),0,.5,0), box(4.4,.2,3.4,steel(),0,1.1,0));
+ for(const x of [-2.7,2.7]) scene.add(box(.6,7.6,1,mat(0xe0a100,{metalness:.5,roughness:.4}),x,3.8,0));
+ scene.add(box(6.4,1,1.4,mat(0xe0a100,{metalness:.5,roughness:.4}),0,8,0), cyl(.65,.65,1.6,mat(0x444b55,{metalness:.8}),0,6.9,0));
+ const plate=box(4,.45,3,steel(),0,0,0), rod=cyl(.35,.35,1,steel(),0,0,0); scene.add(plate,rod);
+ world.addBody(new CANNON.Body({mass:0,shape:new CANNON.Box(new CANNON.Vec3(2.2,.6,1.7)),position:new CANNON.Vec3(0,.6,0)}));
+ let key='phone', obj, pieces=[], y=TOP, c=0, broken=false, raising=false, crunch=0, off={x:0,z:0};
+
+ function setPlate(v){ y=v; plate.position.y=v+.225; const len=Math.max(.1,6.2-(v+.45)); rod.scale.y=len; rod.position.y=v+.45+len/2; }
+ function load(k=key){
+  key=k; if(obj) scene.remove(obj); pieces.forEach(p=>{scene.remove(p.mesh);world.removeBody(p.body);}); pieces=[];
+  obj=buildItem(key); scene.add(obj); c=0; broken=false; raising=false; crunch=0; state.sim='idle'; state.time=0; setPlate(TOP); position(); sound.drone(60,0);
+  $('hObj').textContent=ITEMS[key].name; say(`${ITEMS[key].name}: gives way at about ${ITEMS[key].t} t (${Math.ceil(ITEMS[key].t/2)}% pressure).`);
+ }
+ function position(){ obj.position.set(off.x,FLOOR+ITEMS[key].size[1]/2,off.z); }
+ function shatter(){
+  const it=ITEMS[key]; broken=true; pieces=spawnPieces(key,obj.position,obj.quaternion); scene.remove(obj);
+  pieces.forEach(p=>{ const dx=p.body.position.x-off.x,dz=p.body.position.z-off.z,l=Math.hypot(dx,dz)||1,s=it.kind==='wood'?1.2:it.kind==='concrete'?1:2.5;
+   p.body.velocity.set(dx/l*s+rnd(.6),Math.random(),dz/l*s+rnd(.6)); p.body.angularVelocity.set(rnd(4),rnd(4),rnd(4)); });
+  fx.emit(obj.position,it.kind==='concrete'?140:60,it.color,{spread:3,up:2,size:it.kind==='concrete'?.6:.18}); breakSound(it.kind);
+ }
+ const move=e=>{ if(state.sim!=='idle'||e.buttons!==1||!drag)return; const p=V(); if(!castRay(e).ray.intersectPlane(new THREE.Plane(V(0,1,0),-FLOOR),p))return; off={x:clamp(p.x,-1,1),z:clamp(p.z,-.8,.8)}; position(); };
+ let drag=false; const el=renderer.domElement;
+ const down=e=>{ drag=state.sim==='idle' && castRay(e).intersectObject(obj,true).length>0; if(drag) orbit.enabled=false; };
+ const up=()=>{ drag=false; orbit.enabled=true; };
+ el.addEventListener('pointerdown',down,true); el.addEventListener('pointermove',move); addEventListener('pointerup',up);
+ palette('OBJECT TO CRUSH',Object.entries(ITEMS).filter(([k])=>k!=='panel').map(([k,v])=>[k,v.icon,v.name]),k=>{off={x:0,z:0};load(k);});
+ load();
+ const nextItem=()=>{ const keys=Object.keys(ITEMS).filter(k=>k!=='panel'); off={x:0,z:0}; load(keys[(keys.indexOf(key)+1)%keys.length]); };
+
+ return {
+  title:'Hydraulic Press', hint:'', slider:{label:'PRESS PRESSURE',min:0,max:100,step:1,value:60,fmt:v=>`${v}% · ${v*2} t`},
+  buttons:[['▶ START SIMULATION',()=>{ if(state.sim!=='paused'){ raising=false; state.sim='running'; } },'go'],['Pause',pause],['Resume',resume],
+   ['Reset',()=>load()],['Raise Press',()=>{ raising=true; state.sim='running'; }],['Change Object',nextItem]],
+  step(dt,P){
+   const it=ITEMS[key], h=it.size[1], speed=.15+P/100*.9, force=P*2;
+   if(raising){ setPlate(Math.min(TOP,y+1.6*dt)); sound.drone(90,.03); if(y>=TOP){ raising=false; state.sim='idle'; sound.drone(60,0); } }
+   else{
+    const top=FLOOR+h*(1-c); let next=y-speed*dt, done='';
+    if(!broken){
+     if(next<=top){
+      const brittle=['glass','ceramic','wood','concrete'].includes(it.kind);
+      /* largest compression this force can reach */
+      const limit = brittle ? (force>=it.t ? .07 : .025*force/it.t)
+                  : force<it.t ? .04*force/it.t : (it.maxc||.75)*clamp(Math.cbrt((force-it.t*.9)/(it.t*2)),.1,1);
+      const want=1-(next-FLOOR)/h;
+      if(want>=limit){ next=FLOOR+h*(1-limit); done=force<it.t?`Stalled: needs ${Math.ceil(it.t/2)}% or more`:'Fully compressed'; }
+      c=clamp(1-(next-FLOOR)/h,0,limit);
+      if(brittle){ if(force>=it.t && c>=.065) shatter(); }
+      else{ crush(obj,h,c,it.kind);
+       if(c>.02 && c>crunch+.08 && it.kind!=='rubber'){ crunch=c; sound.noise(.25,it.kind==='metal'?1500:900,.5);
+        fx.emit(V(off.x,next,off.z),it.kind==='device'?25:8,it.kind==='device'?0x88ccff:it.color,{spread:3,up:2,size:.14}); }
+       if(it.kind==='device' && c>.3){ shatter(); }
+      }
+     }
+    } else if(next<=FLOOR+.12){ next=FLOOR+.12; done='Fully compressed'; }
+    if(P===0){ next=y; done='Set the pressure above 0%'; }
+    setPlate(next); sound.drone(50+P*.6,done?0:.035);
+    if(done){ state.sim=done; sound.drone(50,0); }
+   }
+   world.step(1/120,dt,8); settleDebris();
+  },
+  idle(dt){ if(pieces.length && state.sim!=='paused'){ world.step(1/120,dt,8); settleDebris(); } },
+  dispose(){ el.removeEventListener('pointerdown',down,true); el.removeEventListener('pointermove',move); removeEventListener('pointerup',up); orbit.enabled=true; }
+ };
+ /* the plate squeezes debris flat and outwards without launching it */
+ function settleDebris(){ pieces.forEach(p=>{ const b=p.body,hy=p.mesh.userData.half.y;
+   if(b.position.y+hy>y && Math.abs(b.position.x)<2 && Math.abs(b.position.z)<1.5){
+    b.position.y=Math.max(FLOOR+Math.min(hy,.05),y-hy); b.velocity.y=Math.min(0,b.velocity.y); b.velocity.x+=Math.sign(b.position.x-off.x)*.08; b.velocity.z+=Math.sign(b.position.z-off.z)*.08;
+    p.mesh.scale.y=Math.min(p.mesh.scale.y,clamp((y-FLOOR)/(2*hy),.3,1)); }
+   sync(p); }); }
+}
+
+/* ================= MODE 3: SHATTER ================= */
+function shatterMode(){
+ newScene(0x10131a,0x262a31); setCamera([7,4.5,10],[0,1.5,0]);
+ const BASE=.4, R=.3, MASS=8;
+ scene.add(box(9,BASE,9,mat(0x424954,{metalness:.6,roughness:.45}),0,BASE/2,0));
+ world.addBody(new CANNON.Body({mass:0,shape:new CANNON.Box(new CANNON.Vec3(4.5,BASE/2,4.5)),position:new CANNON.Vec3(0,BASE/2,0)}));
+ const ballMesh=mesh(new THREE.SphereGeometry(R,32,24),steel()); scene.add(ballMesh);
+ const marker=mesh(new THREE.TorusGeometry(.14,.03,8,32),new THREE.MeshBasicMaterial({color:0xff3344,depthTest:false})); marker.renderOrder=2; scene.add(marker);
+ const line=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineDashedMaterial({color:0xffb000,dashSize:.25,gapSize:.15})); line.frustumCulled=false; scene.add(line);
+ const ball={dist:7,height:1.8,around:0,pitch:0,yaw:0};
+ let key='bottle', obj, tbody, pieces=[], broken=false, damage=0, ballBody=null, frames=[], replay=null, slowT=0, tx=0, tz=0, aimLocal=V();
+
+ function clearShot(){ if(ballBody){world.removeBody(ballBody);ballBody=null;} pieces.forEach(p=>{scene.remove(p.mesh);world.removeBody(p.body);}); pieces=[];
+  if(obj)scene.remove(obj); if(tbody)world.removeBody(tbody); }
+ function load(k=key){
+  key=k; clearShot(); const it=ITEMS[key],[w,h,d]=it.size;
+  obj=buildItem(key); scene.add(obj); broken=false; damage=0; frames=[]; replay=null; slowT=0; state.sim='idle'; state.time=0; aimLocal.set(0,0,0);
+  tbody=new CANNON.Body({mass:{glass:3,concrete:60,metal:14,wood:12,ceramic:5,device:2}[it.kind]||3,shape:new CANNON.Box(new CANNON.Vec3(w/2,h/2,d/2))});
+  tbody.position.set(tx,BASE+h/2+.002,tz); world.addBody(tbody); sync({mesh:obj,body:tbody}); preview();
+  $('hObj').textContent=it.name; say('Click the object to set the impact point. Shift-click the platform to move the target.');
+ }
+ function launchData(){
+  const P=+$('power').value, speed=4+P*.4, a=ball.around*Math.PI/180;
+  const start=V(tx+Math.sin(a)*ball.dist,ball.height,tz+Math.cos(a)*ball.dist);
+  const aim=aimLocal.clone().add(V().copy(tbody.position));
+  const to=aim.clone().sub(start), d=Math.hypot(to.x,to.z), g=9.82, disc=speed**4-g*(g*d*d+2*to.y*speed*speed);
+  const theta=(disc>=0?Math.atan((speed*speed-Math.sqrt(disc))/(g*d)):Math.PI/4)+ball.pitch*Math.PI/180;
+  const heading=Math.atan2(to.x,to.z)+ball.yaw*Math.PI/180;
+  const vel=V(Math.sin(heading)*Math.cos(theta),Math.sin(theta),Math.cos(heading)*Math.cos(theta)).multiplyScalar(speed);
+  return {start,vel,aim,reach:disc>=0};
+ }
+ function preview(){ if(state.sim!=='idle')return; const {start,vel,aim,reach}=launchData(); ballMesh.position.copy(start); marker.position.copy(aim); marker.lookAt(camera.position);
+  const pts=[],end=Math.hypot(aim.x-start.x,aim.z-start.z)/Math.max(1,Math.hypot(vel.x,vel.z));
+  for(let t=0;t<=Math.min(end,3);t+=.02) pts.push(V(start.x+vel.x*t,start.y+vel.y*t-4.91*t*t,start.z+vel.z*t));
+  line.geometry.dispose(); line.geometry=new THREE.BufferGeometry().setFromPoints(pts); line.computeLineDistances();
+  if(!reach) say('Not enough pressure to reach that point.'); }
+
+ function addCracks(point){ const pts=[]; const p=obj.worldToLocal(point.clone());
+  for(let i=0;i<9;i++){ let q=p.clone(); for(let j=0;j<4;j++){ const n=q.clone().add(V(rnd(.22),rnd(.22),rnd(.22)));
+     const [w,h,d]=ITEMS[key].size; n.set(clamp(n.x,-w/2-.01,w/2+.01),clamp(n.y,-h/2,h/2+.01),clamp(n.z,-d/2-.01,d/2+.01)); pts.push(q,n); q=n; } }
+  obj.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts),new THREE.LineBasicMaterial({color:0x111111}))); }
+ function dent(point,depth){ const p=obj.worldToLocal(point.clone()), inward=p.clone().negate().normalize();
+  obj.traverse(o=>{ if(!o.isMesh)return; const a=o.geometry.attributes.position,v=V();
+   for(let i=0;i<a.count;i++){ v.fromBufferAttribute(a,i); const f=1-v.clone().add(o.position).distanceTo(p)/.95; if(f>0){ v.addScaledVector(inward,depth*f*f*(3-2*f)); a.setXYZ(i,v.x,v.y,v.z); } }
+   a.needsUpdate=true; o.geometry.computeVertexNormals(); }); }
+
+ let touched=false;
+ /* swept test against the target's box, so a fast ball cannot tunnel through it */
+ function checkHit(h){
+  if(broken||!ballBody)return;
+  const it=ITEMS[key], q=new THREE.Quaternion().copy(tbody.quaternion), inv=q.clone().invert(), c=V().copy(tbody.position);
+  const p=V().copy(ballBody.position).add(V().copy(ballBody.velocity).multiplyScalar(h)).sub(c).applyQuaternion(inv);
+  const [w,hh,d]=it.size, near=V(clamp(p.x,-w/2,w/2),clamp(p.y,-hh/2,hh/2),clamp(p.z,-d/2,d/2));
+  if(p.distanceTo(near)>R){ touched=false; return; }
+  if(touched)return; touched=true;
+  const point=near.applyQuaternion(q).add(c), v=V().copy(ballBody.velocity).sub(V().copy(tbody.velocity)), E=.5*MASS*v.lengthSq();
+  slowT=2; sound.noise(.15,400,.7);
+  if(it.kind!=='metal' && it.kind!=='rubber') damage+=E/it.j;
+  if(damage>=1){
+   broken=true; pieces=spawnPieces(key,c,q); scene.remove(obj); world.removeBody(tbody);
+   const power=clamp(Math.sqrt(E/it.j),1,4);
+   pieces.forEach(o=>{ const pp=V().copy(o.body.position), r=pp.distanceTo(point), k=Math.exp(-r*1.3);
+    const out=pp.sub(point).normalize().multiplyScalar(k*power*2);
+    o.body.velocity.set(v.x*k*.45+out.x+rnd(.4),v.y*k*.45+out.y+rnd(.4),v.z*k*.45+out.z+rnd(.4)); o.body.angularVelocity.set(rnd(9*k),rnd(9*k),rnd(9*k)); });
+   ballBody.velocity.scale(Math.sqrt(Math.max(.15,1-it.j/E)),ballBody.velocity);
+   fx.emit(point,it.kind==='concrete'?140:80,it.kind==='wood'?0xc8965a:it.color,{spread:4,up:3,size:it.kind==='concrete'?.55:.16}); breakSound(it.kind);
+  } else if(it.kind==='metal'){ dent(point,clamp(Math.sqrt(E)/220,0,.4)); fx.emit(point,30,0xffcc55,{spread:4,up:2,size:.12,life:.5}); sound.noise(.6,1600,.8); }
+  else if(damage>.35){ addCracks(point); say('Cracked, not broken. Hit it again or raise the pressure.'); }
+ }
+ const record=()=>{ if(frames.length>900)return; frames.push([ballMesh,obj,...pieces.map(p=>p.mesh)].map(m=>[m,m.position.clone(),m.quaternion.clone(),!!m.parent])); };
+ function show(frame){ const live=new Set(frame.map(f=>f[0])); [obj,...pieces.map(p=>p.mesh)].forEach(m=>{ if(!live.has(m)) scene.remove(m); });
+  for(const [m,p,q,on] of frame){ m.position.copy(p); m.quaternion.copy(q); if(on) scene.add(m); else scene.remove(m); } }
+
+ const el=renderer.domElement; let px=0,py=0;
+ const down=e=>{px=e.clientX;py=e.clientY;};
+ const up=e=>{ if(state.sim!=='idle'||Math.hypot(e.clientX-px,e.clientY-py)>6)return;
+  if(e.shiftKey){ const p=V(); if(castRay(e).ray.intersectPlane(new THREE.Plane(V(0,1,0),-BASE),p)){ tx=clamp(p.x,-3,3); tz=clamp(p.z,-3,3); load(); } return; }
+  const hit=castRay(e).intersectObject(obj,true)[0]; if(hit){ aimLocal.copy(hit.point).sub(V().copy(tbody.position)); preview(); } };
+ el.addEventListener('pointerdown',down); el.addEventListener('pointerup',up);
+ palette('TARGET',['bottle','panel','vase','crate','wood','concrete','drum','can','phone','tablet','laptop','plastic','toy'].map(k=>[k,ITEMS[k].icon,ITEMS[k].name]),load);
+
+ function start(){ if(state.sim==='paused'||state.sim==='replay')return; if(broken) return say('Press Reset to set up a new target.'); if(ballBody) world.removeBody(ballBody); const {start,vel}=launchData();
+  ballBody=new CANNON.Body({mass:MASS,shape:new CANNON.Sphere(R),position:C(start),velocity:C(vel),linearDamping:0}); world.addBody(ballBody); touched=false; frames=[]; state.sim='running'; sound.noise(.3,300,.8); }
+ const nextItem=()=>{ const k=['bottle','panel','vase','crate','concrete','drum','phone','plastic']; load(k[(k.indexOf(key)+1)%k.length]); };
+ return {
+  title:'Shatter Simulator', hint:'', slider:{label:'LAUNCH PRESSURE',min:0,max:100,step:1,value:50,fmt:v=>`${v}% · ${Math.round(.5*MASS*(4+v*.4)**2)} J`},
+  buttons:[['▶ START SIMULATION',start,'go'],['Pause',pause],['Resume',resume],['Reset',()=>load()],['Change Target',nextItem],
+   ['Replay Impact',()=>{ if(!frames.length) return say('Launch the ball first.'); replay={i:0}; state.sim='replay'; }]],
+  extra:[['Ball distance',3,12,.5,'dist'],['Ball height',.7,6,.1,'height'],['Ball position °',-180,180,5,'around'],['Launch angle trim °',-20,30,1,'pitch'],['Direction trim °',-25,25,1,'yaw']].map(([label,min,max,step,k])=>({label,min,max,step,value:ball[k],set:v=>{ball[k]=v;preview();}})),
+  ready(){ load(); }, changed:preview,
+  speed(dt){ if(slowT>0){ slowT-=dt; if(state.slow) return .12; } return state.slow?.35:1; },
+  step(dt){
+   const h=1/360; for(let t=dt;t>1e-5;t-=h){ const s=Math.min(h,t); checkHit(s); world.step(s); }
+   if(!broken) sync({mesh:obj,body:tbody}); pieces.forEach(sync); if(ballBody) sync({mesh:ballMesh,body:ballBody}); record();
+   if(state.slow && slowT>0) orbit.target.lerp(marker.position,.05);
+  },
+  frame(){ marker.visible=line.visible=state.sim==='idle';
+   if(state.sim==='replay'){ show(frames[Math.floor(replay.i)]); replay.i+=.3; if(replay.i>=frames.length){ show(frames.at(-1)); state.sim='finished'; } } },
+  dispose(){ el.removeEventListener('pointerdown',down); el.removeEventListener('pointerup',up); }
+ };
+}
+
+/* ================= UI ================= */
+let resumeTo='running';
+function pause(){ if(state.sim==='running'||state.sim==='replay'){ resumeTo=state.sim; state.sim='paused'; sound.drone(40,0); } }
+function resume(){ if(state.sim==='paused') state.sim=resumeTo; }
+let sayTimer;
+function say(t){ $('msg').textContent=t; $('msg').hidden=!t; clearTimeout(sayTimer); sayTimer=setTimeout(()=>$('msg').hidden=true,6000); }
+function confirmBox(text){ return new Promise(r=>{ const d=$('ask'); $('askText').textContent=text; d.returnValue=''; d.onclose=()=>r(d.returnValue==='yes'); d.showModal(); }); }
+function palette(title,items,pick,draggable){
+ $('side').innerHTML=`<h3>${title}</h3><div class="grid"></div>`;
+ for(const [k,icon,name] of items){ const b=document.createElement('button'); b.dataset.k=k; b.title=name; b.innerHTML=`<i>${icon}</i>${name}`;
+  b.onclick=()=>{ pick(k); if(!draggable) [...$('side').querySelectorAll('[data-k]')].forEach(x=>x.classList.toggle('on',x===b)); };
+  if(draggable){ b.draggable=true; b.ondragstart=e=>e.dataTransfer.setData('text',k); }
+  $('side').querySelector('.grid').append(b); }
+}
+const MODES={quake:quakeMode,press:pressMode,shatter:shatterMode};
+function open(name){
+ sound.init(); app?.dispose(); mode=name; state.sim='idle'; state.time=0;
+ $('home').hidden=true; $('app').hidden=false; resize();
+ app=MODES[name]();
+ $('title').textContent=$('hMode').textContent=app.title;
+ const s=app.slider, p=$('power'); Object.assign(p,{min:s.min,max:s.max,step:s.step}); p.value=s.value; $('sLabel').textContent=s.label;
+ $('hLabel').textContent=name==='quake'?'Intensity':'Pressure';
+ p.oninput=()=>{ $('pOut').textContent=$('hVal').textContent=s.fmt(+p.value); app.changed?.(); };
+ const c=$('controls'); c.innerHTML='';
+ for(const [label,fn,cls,tip] of app.buttons){ const b=document.createElement('button'); b.textContent=label; if(cls)b.className=cls; b.title=tip?`Shortcut: ${tip}`:label; b.onclick=()=>{sound.init(); fn();}; c.append(b); }
+ for(const x of app.extra||[]){ const l=document.createElement('label'); l.className='mini'; l.textContent=x.label; const i=document.createElement('input'); Object.assign(i,{type:'range',min:x.min,max:x.max,step:x.step}); i.value=x.value; i.oninput=()=>x.set(+i.value); l.append(i); c.append(l); }
+ if(name==='quake') $('hObj').textContent='None';
+ app.ready?.(); p.oninput(); if(app.hint) say(app.hint); resize();
+}
+document.querySelectorAll('.card').forEach(b=>b.onclick=()=>open(b.dataset.mode));
+$('bHome').onclick=()=>{ app?.dispose(); app=null; sound.drone(30,0); $('app').hidden=true; $('home').hidden=false; };
+$('bCam').onclick=()=>setCamera(...camHome);
+$('quality').onchange=e=>{ state.quality=+e.target.value; applyQuality(); };
+$('parts').oninput=e=>state.particles=+e.target.value;
+$('bSlow').onclick=e=>e.target.classList.toggle('on',state.slow=!state.slow);
+$('bSound').onclick=e=>{ e.target.classList.toggle('on',sound.on=!sound.on); if(!sound.on) sound.drone(30,0); };
+
+/* ================= LOOP ================= */
+let last=performance.now();
+renderer.setAnimationLoop(now=>{
+ const real=Math.min((now-last)/1000,1/30); last=now; if(!app)return;
+ let dt=real*(app.speed?app.speed(real):state.slow?.3:1);
+ if(state.sim==='running'){ state.time+=dt; app.step(dt,+$('power').value); } else app.idle?.(dt);
+ app.frame?.(); if(state.sim!=='paused') fx.update(dt);
+ orbit.update();
+ const k=state.sim==='running'?app.shake||0:0, off=V(rnd(k),rnd(k),rnd(k));
+ camera.position.add(off); renderer.render(scene,camera); camera.position.sub(off);
+ $('hState').textContent=state.sim[0].toUpperCase()+state.sim.slice(1); $('hTime').textContent=state.time.toFixed(1)+' s';
+});
+window.booted=true; $('load').hidden=true; $('home').hidden=false;
+</script>
+</body>
+</html>
